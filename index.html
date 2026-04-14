@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>北京时间</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f5f0e8;
+      overflow: hidden;
+    }
+
+    canvas#bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+    }
+
+    .glass {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      padding: 2.5rem 3rem 2rem;
+      background: rgba(255,253,248,0.55);
+      border: 1px solid rgba(200,190,175,0.5);
+      border-radius: 24px;
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      min-width: min(380px, 90vw);
+    }
+
+    .date-str {
+      font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      font-size: 14px;
+      color: #9a9080;
+      letter-spacing: 0.12em;
+      margin-bottom: 14px;
+    }
+
+    .time-hms {
+      font-family: 'Courier New', Courier, monospace;
+      font-size: clamp(52px, 14vw, 96px);
+      font-weight: 700;
+      color: #2c2418;
+      letter-spacing: 0.04em;
+      line-height: 1;
+      margin-bottom: 22px;
+    }
+
+    .sync-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-size: 12px;
+      color: #b0a090;
+      margin-bottom: 5px;
+      font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #8aad8a; flex-shrink: 0; }
+    .dot.syncing { background: #c8a96e; animation: blink 1s infinite; }
+    .dot.error   { background: #c87a6e; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+    .offset-info {
+      font-size: 11px;
+      color: #c0b0a0;
+      margin-bottom: 26px;
+      min-height: 15px;
+      font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+
+    .blessing {
+      font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      font-size: 15px;
+      color: #a09080;
+      letter-spacing: 0.35em;
+      border-top: 1px solid rgba(160,144,128,0.25);
+      padding-top: 18px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="bg"></canvas>
+  <div class="glass">
+    <div class="date-str" id="date-str">正在加载...</div>
+    <div class="time-hms" id="time-hms">--:--:--</div>
+    <div class="sync-row">
+      <span class="dot syncing" id="dot"></span>
+      <span id="sync-label">正在同步授时服务器...</span>
+    </div>
+    <div class="offset-info" id="offset-info">&nbsp;</div>
+    <div class="blessing">考试顺利</div>
+  </div>
+
+  <script>
+    (function () {
+      const WEEK = ['日','一','二','三','四','五','六'];
+      let offsetMs = 0, synced = false, syncCount = 0;
+      function pad(n, w=2){ return String(n).padStart(w, '0'); }
+
+      function updateDisplay() {
+        const now = new Date(Date.now() + offsetMs);
+        document.getElementById('time-hms').textContent =
+          `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+        document.getElementById('date-str').textContent =
+          `${now.getFullYear()} 年 ${pad(now.getMonth()+1)} 月 ${pad(now.getDate())} 日　星期${WEEK[now.getDay()]}`;
+        requestAnimationFrame(updateDisplay);
+      }
+
+      const SERVERS = [
+        { url: 'https://worldtimeapi.org/api/timezone/Asia/Shanghai',
+          parse: d => d.unixtime ? d.unixtime * 1000 + (d.raw_offset || 0) * 1000 : null },
+        { url: 'https://timeapi.io/api/time/current/zone?timeZone=Asia%2FShanghai',
+          parse: d => d.dateTime ? new Date(d.dateTime).getTime() : null }
+      ];
+
+      async function syncTime() {
+        const dot = document.getElementById('dot'),
+              label = document.getElementById('sync-label'),
+              offsetEl = document.getElementById('offset-info');
+        dot.className = 'dot syncing';
+        label.textContent = '正在同步授时服务器...';
+        let ok = false;
+        for (const s of SERVERS) {
+          try {
+            const t0 = Date.now();
+            const res = await fetch(s.url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+            const t1 = Date.now();
+            if (!res.ok) continue;
+            const d = await res.json(), ms = s.parse(d);
+            if (!ms) continue;
+            offsetMs = ms + ((t1 - t0) / 2) - Date.now();
+            ok = true; synced = true; syncCount++;
+            dot.className = 'dot';
+            label.textContent = `已同步北京时间（第 ${syncCount} 次校准）`;
+            offsetEl.textContent = `网络延迟 ${Math.round(t1 - t0)} ms · 偏差 ${offsetMs > 0 ? '+' : ''}${Math.round(offsetMs)} ms`;
+            break;
+          } catch(e) {}
+        }
+        if (!ok) {
+          dot.className = synced ? 'dot' : 'dot error';
+          label.textContent = synced ? '保持上次同步结果' : '使用系统本地时间';
+          offsetEl.textContent = '系统已由操作系统自动 NTP 校准';
+        }
+        setTimeout(syncTime, 30 * 60 * 1000);
+      }
+
+      updateDisplay();
+      syncTime();
+
+      // 动态背景
+      const canvas = document.getElementById('bg');
+      const ctx = canvas.getContext('2d');
+
+      const orbs = [
+        { x:0.15, y:0.25, r:0.5,  color:'#d4c4a8', vx:0.00010,  vy:0.00007,  phase:0   },
+        { x:0.80, y:0.75, r:0.48, color:'#c8baa0', vx:-0.00008, vy:0.00010,  phase:1.8 },
+        { x:0.55, y:0.10, r:0.30, color:'#e0d5c0', vx:0.00006,  vy:-0.00009, phase:3.2 },
+      ];
+
+      function resize() {
+        canvas.width  = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      let last = 0;
+      function draw(ts) {
+        if (!last) last = ts;
+        const dt = ts - last; last = ts;
+        const W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        for (const o of orbs) {
+          o.x += o.vx * dt; o.y += o.vy * dt;
+          if (o.x < -0.1) o.vx =  Math.abs(o.vx);
+          if (o.x >  1.1) o.vx = -Math.abs(o.vx);
+          if (o.y < -0.1) o.vy =  Math.abs(o.vy);
+          if (o.y >  1.1) o.vy = -Math.abs(o.vy);
+
+          const pulse = 1 + 0.04 * Math.sin(ts * 0.0007 + o.phase);
+          const rx = o.x * W, ry = o.y * H, rr = o.r * Math.min(W, H) * pulse;
+          const g = ctx.createRadialGradient(rx, ry, 0, rx, ry, rr);
+          g.addColorStop(0,   o.color + 'cc');
+          g.addColorStop(0.6, o.color + '44');
+          g.addColorStop(1,   o.color + '00');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        requestAnimationFrame(draw);
+      }
+      requestAnimationFrame(draw);
+    })();
+  </script>
+</body>
+</html>
